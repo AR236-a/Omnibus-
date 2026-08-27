@@ -1,0 +1,6 @@
+{
+  "name": "BharatBus - Pan-India Bus Booking & Live Tracking",
+  "description": "Comprehensive Pan-India bus ticket booking with live GPS tracking, PNR updates, dynamic fares, interactive seat layouts across all States and Union Territories, and offline ticket wallet.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
