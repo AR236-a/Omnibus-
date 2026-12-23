@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react';
 import { BookingTicket } from '../types';
 import confetti from 'canvas-confetti';
-import { CheckCircle2, QrCode, Download, MapPin, Ticket, Share2, Copy, ArrowRight, ShieldCheck, Bus } from 'lucide-react';
+import { CheckCircle2, QrCode, Download, MapPin, Copy, ShieldCheck } from 'lucide-react';
+import { useToast } from './ToastProvider';
 
 interface BookingConfirmationModalProps {
   ticket: BookingTicket;
@@ -16,6 +17,8 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
   onOpenLiveTracker,
   onOpenOfflineWallet,
 }) => {
+  const { showToast } = useToast();
+
   useEffect(() => {
     // Fire festive celebratory confetti
     try {
@@ -30,9 +33,13 @@ export const BookingConfirmationModal: React.FC<BookingConfirmationModalProps> =
     }
   }, []);
 
-  const handleCopyPnr = () => {
-    navigator.clipboard.writeText(ticket.pnr);
-    alert(`PNR ${ticket.pnr} copied to clipboard!`);
+  const handleCopyPnr = async () => {
+    try {
+      await navigator.clipboard.writeText(ticket.pnr);
+      showToast(`PNR ${ticket.pnr} copied to clipboard`, 'success');
+    } catch {
+      showToast(`PNR: ${ticket.pnr}`, 'info');
+    }
   };
 
   const handleDownloadTicket = () => {

@@ -45,6 +45,8 @@ export interface BoardingPoint {
   time: string; // e.g. "21:30"
   address: string;
   contactNumber?: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface DroppingPoint {
@@ -53,6 +55,8 @@ export interface DroppingPoint {
   landmark: string;
   time: string; // e.g. "06:15"
   address: string;
+  lat?: number;
+  lng?: number;
 }
 
 export interface RestStop {
@@ -72,9 +76,13 @@ export interface BusRouteSchedule {
   sourceCity: string;
   sourceState: string;
   sourceStand: string;
+  sourceLat?: number;
+  sourceLng?: number;
   destCity: string;
   destState: string;
   destStand: string;
+  destLat?: number;
+  destLng?: number;
   departureTime: string; // e.g. "20:00"
   arrivalTime: string;   // e.g. "06:30"
   duration: string;      // e.g. "10h 30m"
@@ -86,6 +94,7 @@ export interface BusRouteSchedule {
   availableSeatsCount: number;
   totalSeatsCount: number;
   isFastFilling: boolean;
+  active?: boolean;
   amenities: string[];
   boardingPoints: BoardingPoint[];
   droppingPoints: DroppingPoint[];
@@ -106,6 +115,8 @@ export interface BusRouteSchedule {
   };
 }
 
+export type UserRole = 'user' | 'admin';
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -113,12 +124,15 @@ export interface UserProfile {
   phone: string;
   gender: 'male' | 'female' | 'other';
   age?: number;
+  role?: UserRole;
   favouriteSeatType: 'LOWER_WINDOW_SLEEPER' | 'UPPER_SINGLE_SLEEPER' | 'FRONT_RECLINER_WINDOW' | 'LOWER_AISLE' | 'ANY';
   favouriteCoachClass: CoachClass | 'ANY';
   homeState: string;
   homeBusStand: string;
   isLoggedIn: boolean;
+  isGuest?: boolean;
   avatarSeed?: string;
+  avatarUrl?: string;
 }
 
 export interface PassengerInfo {
@@ -132,6 +146,7 @@ export interface PassengerInfo {
 
 export interface BookingTicket {
   pnr: string;
+  userId?: string;
   busId: string;
   busNumber: string;
   operatorName: string;
@@ -148,13 +163,18 @@ export interface BookingTicket {
   arrivalTime: string;
   duration: string;
   passengers: PassengerInfo[];
+  seatIds?: string[];
   boardingPoint: BoardingPoint;
   droppingPoint: DroppingPoint;
+  contactEmail?: string;
+  contactPhone?: string;
+  promoCode?: string;
   baseFare: number;
   taxAmount: number;
   discountAmount: number;
   insuranceAmount: number;
   totalAmountPaid: number;
+  refundAmount?: number;
   paymentMethod: string;
   paymentId: string;
   bookedAt: string;
@@ -162,6 +182,66 @@ export interface BookingTicket {
   qrCodeData: string;
   platformNumber?: string;
   savedOffline: boolean;
+}
+
+export interface FirestoreRoute {
+  id: string;
+  busNumber: string;
+  operatorName: string;
+  operatorType: 'RTC' | 'PRIVATE' | 'EV_FLEET';
+  operatorRating?: number;
+  coachName?: string;
+  coachClass: CoachClass;
+  sourceCity: string;
+  sourceState?: string;
+  sourceStand?: string;
+  sourceLat?: number;
+  sourceLng?: number;
+  destCity: string;
+  destState?: string;
+  destStand?: string;
+  destLat?: number;
+  destLng?: number;
+  departureTime: string;
+  arrivalTime: string;
+  duration?: string;
+  distanceKm?: number;
+  baseFare: number;
+  surgeMultiplier: number;
+  currentFare: number;
+  surgeReason?: string;
+  totalSeatsCount: number;
+  active: boolean;
+  amenities?: string[];
+  liveLat?: number;
+  liveLng?: number;
+  liveSpeedKmph?: number;
+  delayMinutes: number;
+  liveStatus: 'On Time' | 'Delayed' | 'Departed' | 'Arrived' | 'Boarding';
+  nextStop?: string;
+  nextStopEta?: string;
+  driverName?: string;
+  driverPhone?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface FleetAlert {
+  id: string;
+  type: 'DELAY' | 'SOS';
+  routeId?: string;
+  busNumber: string;
+  pnr?: string;
+  message: string;
+  delayMinutes?: number;
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  status: 'OPEN' | 'RESOLVED';
+  userId: string;
+  userName?: string;
+  latitude?: number;
+  longitude?: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface StateBusStandInfo {

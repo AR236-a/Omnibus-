@@ -1,0 +1,425 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Primitive Helpers
+    // ---------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'arnavanand040@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUser(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'name', 'email', 'role', 'favouriteSeatType', 'favouriteCoachClass', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'name', 'email', 'phone', 'gender', 'age', 'role',
+        'favouriteSeatType', 'favouriteCoachClass', 'homeState', 'homeBusStand',
+        'avatarUrl', 'createdAt', 'updatedAt'
+      ]) &&
+      data.uid is string && data.uid == userId && isValidId(data.uid) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 180 &&
+      data.role in ['user', 'admin'] &&
+      data.favouriteSeatType in [
+        'LOWER_WINDOW_SLEEPER', 'UPPER_SINGLE_SLEEPER', 'FRONT_RECLINER_WINDOW', 'LOWER_AISLE', 'ANY'
+      ] &&
+      data.favouriteCoachClass in [
+        'AC_SLEEPER_2_1', 'AC_SEATER_2_2', 'VOLVO_MULTI_AXLE_SLEEPER',
+        'EV_LUXURY_COACH', 'NON_AC_SEATER', 'RTC_EXPRESS', 'ANY'
+      ] &&
+      isValidOptionalString(data, 'phone', 32) &&
+      (!( 'gender' in data ) || data.gender in ['male', 'female', 'other']) &&
+      isValidOptionalNumber(data, 'age', 1, 120) &&
+      isValidOptionalString(data, 'homeState', 100) &&
+      isValidOptionalString(data, 'homeBusStand', 200) &&
+      isValidOptionalString(data, 'avatarUrl', 500) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidRoute(data, routeId) {
+      return data.keys().hasAll([
+        'id', 'busNumber', 'operatorName', 'operatorType', 'coachClass',
+        'sourceCity', 'destCity', 'departureTime', 'arrivalTime',
+        'baseFare', 'surgeMultiplier', 'currentFare', 'totalSeatsCount',
+        'active', 'liveStatus', 'delayMinutes', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'busNumber', 'operatorName', 'operatorType', 'operatorRating',
+        'coachName', 'coachClass', 'sourceCity', 'sourceState', 'sourceStand',
+        'sourceLat', 'sourceLng', 'destCity', 'destState', 'destStand',
+        'destLat', 'destLng', 'departureTime', 'arrivalTime', 'duration',
+        'distanceKm', 'baseFare', 'surgeMultiplier', 'currentFare', 'surgeReason',
+        'totalSeatsCount', 'active', 'amenities', 'liveLat', 'liveLng',
+        'liveSpeedKmph', 'delayMinutes', 'liveStatus', 'nextStop', 'nextStopEta',
+        'driverName', 'driverPhone', 'createdAt', 'updatedAt'
+      ]) &&
+      data.id is string && data.id == routeId && isValidId(data.id) &&
+      data.busNumber is string && data.busNumber.size() >= 3 && data.busNumber.size() <= 32 &&
+      data.operatorName is string && data.operatorName.size() >= 2 && data.operatorName.size() <= 120 &&
+      data.operatorType in ['RTC', 'PRIVATE', 'EV_FLEET'] &&
+      isValidOptionalNumber(data, 'operatorRating', 0, 5) &&
+      isValidOptionalString(data, 'coachName', 160) &&
+      data.coachClass in [
+        'AC_SLEEPER_2_1', 'AC_SEATER_2_2', 'VOLVO_MULTI_AXLE_SLEEPER',
+        'EV_LUXURY_COACH', 'NON_AC_SEATER', 'RTC_EXPRESS'
+      ] &&
+      data.sourceCity is string && data.sourceCity.size() >= 2 && data.sourceCity.size() <= 80 &&
+      isValidOptionalString(data, 'sourceState', 80) &&
+      isValidOptionalString(data, 'sourceStand', 180) &&
+      isValidOptionalNumber(data, 'sourceLat', -90, 90) &&
+      isValidOptionalNumber(data, 'sourceLng', -180, 180) &&
+      data.destCity is string && data.destCity.size() >= 2 && data.destCity.size() <= 80 &&
+      isValidOptionalString(data, 'destState', 80) &&
+      isValidOptionalString(data, 'destStand', 180) &&
+      isValidOptionalNumber(data, 'destLat', -90, 90) &&
+      isValidOptionalNumber(data, 'destLng', -180, 180) &&
+      data.departureTime is string && data.departureTime.size() <= 16 &&
+      data.arrivalTime is string && data.arrivalTime.size() <= 16 &&
+      isValidOptionalString(data, 'duration', 32) &&
+      isValidOptionalNumber(data, 'distanceKm', 1, 10000) &&
+      data.baseFare is number && data.baseFare >= 50 && data.baseFare <= 50000 &&
+      data.surgeMultiplier is number && data.surgeMultiplier >= 0.5 && data.surgeMultiplier <= 4 &&
+      data.currentFare is number && data.currentFare >= 50 && data.currentFare <= 100000 &&
+      isValidOptionalString(data, 'surgeReason', 160) &&
+      data.totalSeatsCount is number && data.totalSeatsCount >= 10 && data.totalSeatsCount <= 80 &&
+      data.active is bool &&
+      (!( 'amenities' in data ) || (data.amenities is list && data.amenities.size() <= 16 && (data.amenities.size() == 0 || data.amenities[0] is string))) &&
+      isValidOptionalNumber(data, 'liveLat', -90, 90) &&
+      isValidOptionalNumber(data, 'liveLng', -180, 180) &&
+      isValidOptionalNumber(data, 'liveSpeedKmph', 0, 160) &&
+      data.delayMinutes is number && data.delayMinutes >= 0 && data.delayMinutes <= 1440 &&
+      data.liveStatus in ['On Time', 'Delayed', 'Departed', 'Arrived', 'Boarding'] &&
+      isValidOptionalString(data, 'nextStop', 140) &&
+      isValidOptionalString(data, 'nextStopEta', 60) &&
+      isValidOptionalString(data, 'driverName', 100) &&
+      isValidOptionalString(data, 'driverPhone', 32) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidBookedSeat(data, seatKey) {
+      return data.keys().hasAll([
+        'seatKey', 'seatId', 'travelDate', 'pnr', 'userId', 'gender', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'seatKey', 'seatId', 'travelDate', 'pnr', 'userId', 'gender', 'createdAt'
+      ]) &&
+      data.seatKey is string && data.seatKey == seatKey && isValidId(data.seatKey) &&
+      data.seatId is string && data.seatId.size() >= 1 && data.seatId.size() <= 32 &&
+      data.travelDate is string && data.travelDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      data.pnr is string && data.pnr.size() >= 6 && data.pnr.size() <= 20 && isValidId(data.pnr) &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      data.gender in ['male', 'female', 'other'] &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidBooking(data, pnr) {
+      return data.keys().hasAll([
+        'pnr', 'userId', 'busId', 'busNumber', 'operatorName',
+        'sourceCity', 'destCity', 'departureDate', 'passengers', 'seatIds',
+        'boardingPoint', 'droppingPoint', 'contactEmail', 'contactPhone',
+        'baseFare', 'taxAmount', 'discountAmount', 'insuranceAmount',
+        'totalAmountPaid', 'refundAmount', 'paymentMethod', 'paymentId',
+        'status', 'qrCodeData', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'pnr', 'userId', 'busId', 'busNumber', 'operatorName', 'coachName', 'coachClass',
+        'sourceCity', 'sourceStand', 'sourceState', 'destCity', 'destStand', 'destState',
+        'departureDate', 'departureTime', 'arrivalTime', 'duration',
+        'passengers', 'seatIds', 'boardingPoint', 'droppingPoint',
+        'contactEmail', 'contactPhone', 'promoCode',
+        'baseFare', 'taxAmount', 'discountAmount', 'insuranceAmount',
+        'totalAmountPaid', 'refundAmount', 'paymentMethod', 'paymentId',
+        'status', 'qrCodeData', 'platformNumber', 'createdAt', 'updatedAt'
+      ]) &&
+      data.pnr is string && data.pnr == pnr && isValidId(data.pnr) &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      data.busId is string && isValidId(data.busId) &&
+      data.busNumber is string && data.busNumber.size() <= 32 &&
+      data.operatorName is string && data.operatorName.size() <= 120 &&
+      isValidOptionalString(data, 'coachName', 160) &&
+      isValidOptionalString(data, 'coachClass', 40) &&
+      data.sourceCity is string && data.sourceCity.size() <= 80 &&
+      isValidOptionalString(data, 'sourceStand', 180) &&
+      isValidOptionalString(data, 'sourceState', 80) &&
+      data.destCity is string && data.destCity.size() <= 80 &&
+      isValidOptionalString(data, 'destStand', 180) &&
+      isValidOptionalString(data, 'destState', 80) &&
+      data.departureDate is string && data.departureDate.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+      isValidOptionalString(data, 'departureTime', 16) &&
+      isValidOptionalString(data, 'arrivalTime', 16) &&
+      isValidOptionalString(data, 'duration', 32) &&
+      data.passengers is list && data.passengers.size() >= 1 && data.passengers.size() <= 6 && data.passengers[0] is map &&
+      data.seatIds is list && data.seatIds.size() >= 1 && data.seatIds.size() <= 6 && data.seatIds[0] is string &&
+      data.boardingPoint is map &&
+      data.droppingPoint is map &&
+      data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 180 &&
+      data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 32 &&
+      isValidOptionalString(data, 'promoCode', 32) &&
+      data.baseFare is number && data.baseFare >= 0 && data.baseFare <= 200000 &&
+      data.taxAmount is number && data.taxAmount >= 0 && data.taxAmount <= 50000 &&
+      data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 50000 &&
+      data.insuranceAmount is number && data.insuranceAmount >= 0 && data.insuranceAmount <= 10000 &&
+      data.totalAmountPaid is number && data.totalAmountPaid >= 0 && data.totalAmountPaid <= 250000 &&
+      data.refundAmount is number && data.refundAmount >= 0 && data.refundAmount <= 250000 &&
+      data.paymentMethod is string && data.paymentMethod.size() <= 64 &&
+      data.paymentId is string && data.paymentId.size() <= 64 &&
+      data.status in ['CONFIRMED', 'IN_TRANSIT', 'COMPLETED', 'CANCELLED'] &&
+      data.qrCodeData is string && data.qrCodeData.size() <= 300 &&
+      isValidOptionalString(data, 'platformNumber', 32) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAlert(data, alertId) {
+      return data.keys().hasAll([
+        'id', 'type', 'busNumber', 'message', 'severity', 'status', 'userId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'type', 'routeId', 'busNumber', 'pnr', 'message', 'delayMinutes',
+        'severity', 'status', 'userId', 'userName', 'latitude', 'longitude',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.id is string && data.id == alertId && isValidId(data.id) &&
+      data.type in ['DELAY', 'SOS'] &&
+      isValidOptionalString(data, 'routeId', 128) &&
+      data.busNumber is string && data.busNumber.size() <= 32 &&
+      isValidOptionalString(data, 'pnr', 20) &&
+      data.message is string && data.message.size() >= 3 && data.message.size() <= 400 &&
+      isValidOptionalNumber(data, 'delayMinutes', 0, 1440) &&
+      data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+      data.status in ['OPEN', 'RESOLVED'] &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      isValidOptionalString(data, 'userName', 120) &&
+      isValidOptionalNumber(data, 'latitude', -90, 90) &&
+      isValidOptionalNumber(data, 'longitude', -180, 180) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Connection test doc
+    // ---------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // ---------------------------------------------------------
+    // Users (PII isolated to owner or admin)
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().role == 'user' ||
+          (incoming().role == 'admin' && isBootstrappedAdmin())
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'gender', 'age',
+              'favouriteSeatType', 'favouriteCoachClass',
+              'homeState', 'homeBusStand', 'avatarUrl', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Bus Routes & Live Fleet Telemetry
+    // ---------------------------------------------------------
+    match /routes/{routeId} {
+      allow get: if isValidId(routeId);
+      allow list: if true;
+
+      allow create: if isVerified() &&
+        isValidId(routeId) &&
+        isValidRoute(incoming(), routeId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(routeId) &&
+        isValidRoute(incoming(), routeId) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if isValidId(routeId) && isAdmin();
+
+      // Atomic seat reservations subcollection
+      match /bookedSeats/{seatKey} {
+        allow get: if isValidId(routeId) && isValidId(seatKey);
+        allow list: if isValidId(routeId);
+
+        allow create: if isVerified() &&
+          isValidId(routeId) &&
+          isValidId(seatKey) &&
+          isValidBookedSeat(incoming(), seatKey) &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/routes/$(routeId)) &&
+          existsAfter(/databases/$(database)/documents/bookings/$(incoming().pnr));
+
+        allow delete: if isVerified() &&
+          isValidId(routeId) &&
+          isValidId(seatKey) &&
+          (existing().userId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Bookings (Owner or Admin only; terminal state lock)
+    // ---------------------------------------------------------
+    match /bookings/{pnr} {
+      allow get: if isValidId(pnr) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(pnr) &&
+        isValidBooking(incoming(), pnr) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'CONFIRMED' &&
+        incoming().refundAmount == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(pnr) &&
+        isValidBooking(incoming(), pnr) &&
+        incoming().pnr == existing().pnr &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isOwner(existing().userId) &&
+            existing().status == 'CONFIRMED' &&
+            incoming().status == 'CANCELLED' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'refundAmount', 'updatedAt'])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'refundAmount', 'platformNumber', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(pnr) && isAdmin();
+    }
+
+    // ---------------------------------------------------------
+    // Operational Delay & Passenger SOS Alerts
+    // ---------------------------------------------------------
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId) && (
+        existing().type == 'DELAY' ||
+        (isSignedIn() && (existing().userId == request.auth.uid || isAdmin()))
+      );
+
+      allow list: if (
+        resource.data.type == 'DELAY' ||
+        (isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin()))
+      );
+
+      allow create: if isVerified() &&
+        isValidId(alertId) &&
+        isValidAlert(incoming(), alertId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (incoming().type == 'SOS' && incoming().userId == request.auth.uid && incoming().status == 'OPEN') ||
+          (incoming().type == 'DELAY' && isAdmin())
+        );
+
+      allow update: if isVerified() &&
+        isValidId(alertId) &&
+        isValidAlert(incoming(), alertId) &&
+        incoming().id == existing().id &&
+        incoming().type == existing().type &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'message', 'severity', 'delayMinutes', 'updatedAt']);
+
+      allow delete: if isValidId(alertId) && isAdmin();
+    }
+  }
+}

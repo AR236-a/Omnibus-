@@ -1,7 +1,32 @@
 import React, { useState, useEffect } from 'react';
-import { BusRouteSchedule, Seat, BoardingPoint, DroppingPoint, PassengerInfo, BookingTicket, UserProfile } from '../types';
+import { signInWithPopup } from 'firebase/auth';
+import {
+  BusRouteSchedule,
+  Seat,
+  BoardingPoint,
+  DroppingPoint,
+  PassengerInfo,
+  BookingTicket,
+  UserProfile,
+} from '../types';
 import { generatePNR } from '../utils/storage';
-import { ShieldCheck, Lock, QrCode, CreditCard, Landmark, Wallet, Check, Tag, Clock, ArrowRight, X, AlertCircle } from 'lucide-react';
+import { auth, googleProvider } from '../firebase';
+import { createBookingWithSeats } from '../services/firestoreService';
+import { useToast } from './ToastProvider';
+import {
+  ShieldCheck,
+  Lock,
+  QrCode,
+  CreditCard,
+  Landmark,
+  Wallet,
+  Check,
+  Tag,
+  ArrowRight,
+  X,
+  AlertCircle,
+  LogIn,
+} from 'lucide-react';
 
 interface CheckoutModalProps {
   bus: BusRouteSchedule;
@@ -14,6 +39,16 @@ interface CheckoutModalProps {
   onBookingSuccess: (ticket: BookingTicket) => void;
 }
 
+interface FareBreakdown {
+  baseFare: number;
+  taxAmount: number;
+  insuranceAmount: number;
+  discountAmount: number;
+  totalAmountPaid: number;
+  promoMessage?: string;
+  promoValid?: boolean;
+}
+
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   bus,
   selectedSeats,
@@ -24,35 +59,49 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onClose,
   onBookingSuccess,
 }) => {
-  // Initialize passenger list
+  const { showToast } = useToast();
+
   const [passengers, setPassengers] = useState<PassengerInfo[]>(() =>
     selectedSeats.map((seat, idx) => ({
       seatId: seat.id,
       seatNumber: seat.number,
-      name: idx === 0 && user.name ? user.name : '',
+      name: idx === 0 && user.name && !user.isGuest ? user.name : '',
       age: idx === 0 && user.age ? user.age : 25,
       gender: idx === 0 && user.gender ? user.gender : 'male',
       isPrimary: idx === 0,
     }))
   );
 
-  const [email, setEmail] = useState(user.email || 'passenger@bharatbus.in');
+  const [email, setEmail] = useState(user.isGuest ? '' : user.email || '');
   const [phone, setPhone] = useState(user.phone || '+91 98765 43210');
   const [includeInsurance, setIncludeInsurance] = useState(true);
   const [promoCode, setPromoCode] = useState('FIRSTBUS');
-  const [appliedDiscount, setAppliedDiscount] = useState(150);
+  const [appliedPromoCode, setAppliedPromoCode] = useState('FIRSTBUS');
   const [promoError, setPromoError] = useState('');
-  const [promoSuccess, setPromoSuccess] = useState('Flat ₹150 OFF applied via FIRSTBUS');
+  const [promoSuccess, setPromoSuccess] = useState('');
 
-  // Payment Options
-  const [paymentMethod, setPaymentMethod] = useState<'UPI_QR' | 'UPI_APP' | 'CARD' | 'NETBANKING' | 'PAYLATER'>('UPI_QR');
+  const baseTicketTotal = selectedSeats.reduce((acc, s) => acc + s.price, 0);
+  const fallbackTax = Math.round(baseTicketTotal * 0.05);
+  const fallbackInsurance = includeInsurance ? selectedSeats.length * 15 : 0;
+  const fallbackDiscount = appliedPromoCode === 'FIRSTBUS' ? Math.min(150, baseTicketTotal) : 0;
+
+  const [fare, setFare] = useState<FareBreakdown>({
+    baseFare: baseTicketTotal,
+    taxAmount: fallbackTax,
+    insuranceAmount: fallbackInsurance,
+    discountAmount: fallbackDiscount,
+    totalAmountPaid: Math.max(0, baseTicketTotal + fallbackTax + fallbackInsurance - fallbackDiscount),
+  });
+
+  const [paymentMethod, setPaymentMethod] = useState<'UPI_QR' | 'UPI_APP' | 'CARD' | 'NETBANKING'>('UPI_QR');
   const [upiId, setUpiId] = useState('user@okaxis');
   const [cardNumber, setCardNumber] = useState('4532 8921 4455 0192');
   const [cardExpiry, setCardExpiry] = useState('08/29');
   const [cardCvv, setCardCvv] = useState('412');
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
+  const [formErrors, setFormErrors] = useState<string[]>([]);
 
-  // 10-Minute Price Lock Countdown
   const [secondsRemaining, setSecondsRemaining] = useState(599);
 
   useEffect(() => {
@@ -62,13 +111,35 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     return () => clearInterval(timer);
   }, []);
 
+  // Recompute authoritative fare locally while editing insurance / promo before final server verification
+  useEffect(() => {
+    const tax = Math.round(baseTicketTotal * 0.05);
+    const ins = includeInsurance ? selectedSeats.length * 15 : 0;
+    let disc = 0;
+    if (appliedPromoCode === 'FIRSTBUS') disc = Math.min(150, baseTicketTotal);
+    else if (appliedPromoCode === 'BHARAT10') disc = Math.round(baseTicketTotal * 0.1);
+    else if (appliedPromoCode === 'EVGREEN' && bus.coachClass === 'EV_LUXURY_COACH') {
+      disc = Math.min(200, baseTicketTotal);
+    }
+    setFare({
+      baseFare: baseTicketTotal,
+      taxAmount: tax,
+      insuranceAmount: ins,
+      discountAmount: disc,
+      totalAmountPaid: Math.max(0, baseTicketTotal + tax + ins - disc),
+    });
+    if (appliedPromoCode && disc > 0) {
+      setPromoSuccess(`Discount of ₹${disc} applied via ${appliedPromoCode}`);
+    }
+  }, [baseTicketTotal, includeInsurance, selectedSeats.length, appliedPromoCode, bus.coachClass]);
+
   const formatCountdown = (secs: number) => {
     const m = Math.floor(secs / 60);
     const s = secs % 60;
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  const handlePassengerChange = (index: number, field: keyof PassengerInfo, val: any) => {
+  const handlePassengerChange = (index: number, field: keyof PassengerInfo, val: string | number) => {
     const updated = [...passengers];
     updated[index] = { ...updated[index], [field]: val };
     setPassengers(updated);
@@ -78,36 +149,136 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setPromoError('');
     setPromoSuccess('');
     const code = promoCode.trim().toUpperCase();
+    if (!code) {
+      setAppliedPromoCode('');
+      return;
+    }
     if (code === 'FIRSTBUS') {
-      setAppliedDiscount(150);
+      setAppliedPromoCode('FIRSTBUS');
       setPromoSuccess('Flat ₹150 OFF applied!');
     } else if (code === 'BHARAT10') {
-      const tenPercent = Math.round(selectedSeats.reduce((a, b) => a + b.price, 0) * 0.1);
-      setAppliedDiscount(tenPercent);
-      setPromoSuccess(`10% OFF (₹${tenPercent}) applied!`);
+      setAppliedPromoCode('BHARAT10');
+      setPromoSuccess(`10% OFF (₹${Math.round(baseTicketTotal * 0.1)}) applied!`);
     } else if (code === 'EVGREEN' && bus.coachClass === 'EV_LUXURY_COACH') {
-      setAppliedDiscount(200);
+      setAppliedPromoCode('EVGREEN');
       setPromoSuccess('Zero Emission Saver: ₹200 OFF applied!');
+    } else if (code === 'EVGREEN') {
+      setAppliedPromoCode('');
+      setPromoError('EVGREEN is valid only on 100% Electric Luxury coaches.');
     } else {
-      setPromoError('Invalid coupon code. Try FIRSTBUS or BHARAT10');
-      setAppliedDiscount(0);
+      setAppliedPromoCode('');
+      setPromoError('Invalid coupon code. Try FIRSTBUS, BHARAT10, or EVGREEN.');
     }
   };
 
-  // Calculations
-  const baseTicketTotal = selectedSeats.reduce((acc, s) => acc + s.price, 0);
-  const taxAmount = Math.round(baseTicketTotal * 0.05); // 5% GST
-  const insuranceAmount = includeInsurance ? selectedSeats.length * 15 : 0;
-  const totalAmountToPay = Math.max(0, baseTicketTotal + taxAmount + insuranceAmount - appliedDiscount);
+  const handleInlineGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user.email) setEmail(cred.user.email);
+      if (cred.user.displayName && !passengers[0]?.name) {
+        handlePassengerChange(0, 'name', cred.user.displayName);
+      }
+      showToast('Signed in with Google. You can now confirm your booking.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('unauthorized-domain')) {
+        showToast('Sign-in domain is not authorized in Firebase Console.', 'error');
+      } else if (msg.includes('popup-blocked')) {
+        showToast('Browser blocked the sign-in popup. Please allow popups and try again.', 'error');
+      } else {
+        showToast('Google Sign-In was cancelled or failed. Please try again.', 'error');
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
 
-  const handlePayAndConfirm = (e: React.FormEvent) => {
+  const handlePayAndConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormErrors([]);
+
+    const localErrors: string[] = [];
+    passengers.forEach((p, i) => {
+      if (p.name.trim().length < 2) localErrors.push(`Passenger #${i + 1}: enter a full name.`);
+      if (!Number.isFinite(p.age) || p.age < 1 || p.age > 120) {
+        localErrors.push(`Passenger #${i + 1}: age must be between 1 and 120.`);
+      }
+    });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      localErrors.push('Enter a valid email address for your e-ticket.');
+    }
+    if (phone.trim().length < 8) {
+      localErrors.push('Enter a valid mobile number for SMS alerts.');
+    }
+    if (localErrors.length > 0) {
+      setFormErrors(localErrors);
+      return;
+    }
+
+    if (!auth.currentUser) {
+      setFormErrors(['Please sign in with Google below so your ticket and seat locks are saved securely.']);
+      return;
+    }
+
     setIsProcessing(true);
 
-    setTimeout(() => {
+    try {
+      // 1. Validate booking & calculate authoritative fare on Express backend
+      const validateRes = await fetch('/api/bookings/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          coachClass: bus.coachClass,
+          baseSeatPrices: selectedSeats.map((s) => s.price),
+          passengers: passengers.map((p) => ({
+            seatId: p.seatId,
+            seatNumber: p.seatNumber,
+            name: p.name.trim(),
+            age: Number(p.age),
+            gender: p.gender,
+            isPrimary: p.isPrimary,
+          })),
+          contactEmail: email.trim(),
+          contactPhone: phone.trim(),
+          includeInsurance,
+          promoCode: appliedPromoCode,
+        }),
+      });
+
+      const validateData = await validateRes.json();
+      if (!validateRes.ok || !validateData.valid || !validateData.breakdown) {
+        const msg =
+          (Array.isArray(validateData?.details) && validateData.details.length > 0
+            ? validateData.details
+                .map((d: { message?: string } | string) => (typeof d === 'string' ? d : d.message))
+                .filter(Boolean)
+                .join(' ')
+            : '') ||
+          validateData?.error ||
+          'Booking details could not be validated.';
+        setFormErrors([msg]);
+        setIsProcessing(false);
+        return;
+      }
+
+      const authFare = validateData.breakdown as FareBreakdown;
+      setFare(authFare);
+
+      // 2. Build confirmed ticket and write atomically to Firestore (booking + seat locks)
       const newPnr = generatePNR();
+      const paymentLabel =
+        paymentMethod === 'UPI_QR'
+          ? 'UPI (Instant QR Scan)'
+          : paymentMethod === 'UPI_APP'
+          ? 'UPI (Auto App)'
+          : paymentMethod === 'CARD'
+          ? 'Credit/Debit Card'
+          : 'NetBanking';
+
       const confirmedTicket: BookingTicket = {
         pnr: newPnr,
+        userId: auth.currentUser.uid,
         busId: bus.id,
         busNumber: bus.busNumber,
         operatorName: bus.operator.name,
@@ -123,32 +294,47 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         departureTime: bus.departureTime,
         arrivalTime: bus.arrivalTime,
         duration: bus.duration,
-        passengers,
+        passengers: passengers.map((p) => ({
+          ...p,
+          name: p.name.trim(),
+          age: Number(p.age),
+        })),
+        seatIds: selectedSeats.map((s) => s.id),
         boardingPoint,
         droppingPoint,
-        baseFare: baseTicketTotal,
-        taxAmount,
-        discountAmount: appliedDiscount,
-        insuranceAmount,
-        totalAmountPaid: totalAmountToPay,
-        paymentMethod: paymentMethod === 'UPI_QR' ? 'UPI (Instant QR Scan)' : paymentMethod === 'UPI_APP' ? 'UPI (Auto App)' : paymentMethod === 'CARD' ? 'Credit/Debit Card' : 'NetBanking',
+        contactEmail: email.trim(),
+        contactPhone: phone.trim(),
+        promoCode: appliedPromoCode,
+        baseFare: authFare.baseFare,
+        taxAmount: authFare.taxAmount,
+        discountAmount: authFare.discountAmount,
+        insuranceAmount: authFare.insuranceAmount,
+        totalAmountPaid: authFare.totalAmountPaid,
+        refundAmount: 0,
+        paymentMethod: paymentLabel,
         paymentId: `PAY-${Date.now().toString().slice(-8)}`,
         bookedAt: new Date().toISOString(),
         status: 'CONFIRMED',
-        qrCodeData: `BHARATBUS|PNR:${newPnr}|BUS:${bus.busNumber}|FROM:${bus.sourceCity}|TO:${bus.destCity}|SEATS:${selectedSeats.map(s => s.number).join(',')}`,
+        qrCodeData: `BHARATBUS|PNR:${newPnr}|BUS:${bus.busNumber}|FROM:${bus.sourceCity}|TO:${bus.destCity}|SEATS:${selectedSeats.map((s) => s.number).join(',')}`,
         platformNumber: `Platform #${Math.floor(1 + Math.random() * 8)}`,
         savedOffline: true,
       };
 
-      setIsProcessing(false);
+      await createBookingWithSeats(confirmedTicket);
+      showToast(`Booking confirmed! PNR ${newPnr}`, 'success');
       onBookingSuccess(confirmedTicket);
-    }, 1200);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save booking. A selected seat may already be taken.';
+      setFormErrors([msg]);
+      showToast('Booking could not be completed. Please review errors.', 'error');
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-4xl shadow-2xl overflow-hidden my-auto flex flex-col max-h-[94vh]">
-        
         {/* Header */}
         <div className="px-4 sm:px-6 py-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -161,7 +347,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </h3>
               <p className="text-xs text-slate-400">
                 Guaranteed Fare Lock for next{' '}
-                <span className="text-amber-400 font-mono font-bold">
+                <span className="text-amber-400 font-mono tabular-nums font-bold">
                   {formatCountdown(secondsRemaining)}
                 </span>
               </p>
@@ -169,6 +355,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-all"
           >
@@ -178,27 +365,59 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
         {/* Body Form */}
         <form onSubmit={handlePayAndConfirm} className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-6">
-          
+          {/* Guest Sign-In Notice */}
+          {(!auth.currentUser || user.isGuest) && (
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-amber-100">
+                <div className="font-bold text-amber-300">Sign in required to lock seats</div>
+                <p className="text-slate-300 mt-0.5">
+                  Sign in with Google so your PNR, seat reservation, and offline pass sync securely to your account.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleInlineGoogleSignIn}
+                disabled={isSigningIn}
+                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2 shrink-0 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                {isSigningIn ? 'Signing in...' : 'Continue with Google'}
+              </button>
+            </div>
+          )}
+
+          {/* Validation Errors */}
+          {formErrors.length > 0 && (
+            <div className="bg-rose-950/50 border border-rose-500/40 rounded-xl p-3.5 text-xs text-rose-200 space-y-1">
+              {formErrors.map((err, idx) => (
+                <div key={idx} className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <span>{err}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            
-            {/* Left Column: Passenger Details & Contact info */}
+            {/* Left Column */}
             <div className="lg:col-span-7 space-y-5">
-              
               {/* Trip Capsule */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between text-xs">
                 <div>
                   <div className="font-bold text-white">{bus.operator.name}</div>
-                  <div className="text-slate-400 text-[11px]">{bus.sourceCity} → {bus.destCity} • {travelDate}</div>
+                  <div className="text-slate-400 text-[11px]">
+                    {bus.sourceCity} → {bus.destCity} · {travelDate}
+                  </div>
                 </div>
                 <div className="text-right">
                   <div className="text-amber-400 font-semibold">{selectedSeats.length} Seat(s)</div>
                   <div className="text-slate-400 font-mono text-[11px]">
-                    {selectedSeats.map(s => s.id).join(', ')}
+                    {selectedSeats.map((s) => s.id).join(', ')}
                   </div>
                 </div>
               </div>
 
-              {/* Passengers info */}
+              {/* Passengers */}
               <div className="space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
@@ -238,11 +457,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                         <input
                           type="number"
                           required
-                          min={5}
-                          max={100}
+                          min={1}
+                          max={120}
                           value={p.age}
                           onChange={(e) => handlePassengerChange(idx, 'age', Number(e.target.value))}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono tabular-nums"
                         />
                       </div>
                       <div className="sm:col-span-3">
@@ -262,10 +481,10 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 ))}
               </div>
 
-              {/* Contact Information */}
+              {/* Contact Info */}
               <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                  Ticket Communication (SMS & WhatsApp E-Ticket)
+                  Ticket Communication (Email & SMS E-Ticket)
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
@@ -275,6 +494,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@example.com"
                       className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-amber-500"
                     />
                   </div>
@@ -291,7 +511,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 </div>
               </div>
 
-              {/* Travel Insurance Addon */}
+              {/* Insurance */}
               <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3.5 flex items-start justify-between gap-3">
                 <div className="flex items-start gap-2.5">
                   <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
@@ -304,28 +524,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </div>
                   </div>
                 </div>
-
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs font-mono text-emerald-400 font-bold">
+                  <span className="text-xs font-mono tabular-nums text-emerald-400 font-bold">
                     +₹{selectedSeats.length * 15}
                   </span>
                   <input
                     type="checkbox"
                     checked={includeInsurance}
                     onChange={(e) => setIncludeInsurance(e.target.checked)}
-                    className="w-4 h-4 rounded text-emerald-500 focus:ring-0 cursor-pointer accent-emerald-500"
+                    className="w-4 h-4 rounded cursor-pointer accent-emerald-500"
                   />
                 </div>
               </div>
-
             </div>
 
-            {/* Right Column: Dynamic Price Summary & Payment Methods */}
+            {/* Right Column */}
             <div className="lg:col-span-5 space-y-5">
-              
-              {/* Promo Code Box */}
+              {/* Promo */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
-                <label className="block text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1">
+                <label className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1">
                   <Tag className="w-3.5 h-3.5 text-amber-400" />
                   Apply Promo Code
                 </label>
@@ -358,43 +575,43 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 )}
               </div>
 
-              {/* Price Breakdown Card */}
+              {/* Fare Summary */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2 text-xs">
                 <h4 className="font-bold text-white uppercase text-xs tracking-wider border-b border-slate-800 pb-2">
                   Fare Summary
                 </h4>
                 <div className="flex justify-between text-slate-400">
                   <span>Base Seat Fare ({selectedSeats.length} Seats)</span>
-                  <span className="font-mono text-white">₹{baseTicketTotal}</span>
+                  <span className="font-mono tabular-nums text-white">₹{fare.baseFare}</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>GST & Toll Charges (5%)</span>
-                  <span className="font-mono text-white">₹{taxAmount}</span>
+                  <span className="font-mono tabular-nums text-white">₹{fare.taxAmount}</span>
                 </div>
                 {includeInsurance && (
                   <div className="flex justify-between text-slate-400">
                     <span>Travel Insurance ({selectedSeats.length}x)</span>
-                    <span className="font-mono text-emerald-400">₹{insuranceAmount}</span>
+                    <span className="font-mono tabular-nums text-emerald-400">₹{fare.insuranceAmount}</span>
                   </div>
                 )}
-                {appliedDiscount > 0 && (
+                {fare.discountAmount > 0 && (
                   <div className="flex justify-between text-emerald-400 font-medium">
                     <span>Discount Applied</span>
-                    <span className="font-mono">-₹{appliedDiscount}</span>
+                    <span className="font-mono tabular-nums">-₹{fare.discountAmount}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-amber-300 font-bold pt-2 border-t border-slate-800 text-base">
                   <span>Total Payable</span>
-                  <span className="font-mono text-xl text-amber-400">₹{totalAmountToPay}</span>
+                  <span className="font-mono tabular-nums text-xl text-amber-400">₹{fare.totalAmountPaid}</span>
                 </div>
               </div>
 
-              {/* Payment Methods */}
+              {/* Payment Modes */}
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center justify-between">
                   <span>Select Payment Mode</span>
                   <span className="text-[10px] text-emerald-400 font-normal flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3" /> 100% Secure
+                    <ShieldCheck className="w-3 h-3" /> Demo Payment
                   </span>
                 </h4>
 
@@ -452,7 +669,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </button>
                 </div>
 
-                {/* Sub-form based on selected payment method */}
                 {paymentMethod === 'UPI_QR' && (
                   <div className="bg-slate-900 p-3 rounded-xl border border-slate-800 text-center space-y-2">
                     <div className="w-24 h-24 bg-white p-1.5 rounded-lg mx-auto shadow flex items-center justify-center">
@@ -514,13 +730,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   </div>
                 )}
               </div>
-
             </div>
-
           </div>
 
-          {/* Action Button */}
-          <div className="pt-4 border-t border-slate-800 flex items-center justify-between gap-4">
+          {/* Action Bar */}
+          <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-4">
             <button
               type="button"
               onClick={onClose}
@@ -531,25 +745,23 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
             <button
               type="submit"
-              disabled={isProcessing}
-              className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold py-3 px-8 rounded-xl shadow-lg shadow-orange-500/20 text-sm transition-all flex items-center gap-2"
+              disabled={isProcessing || !auth.currentUser}
+              className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-bold py-3 px-8 rounded-xl shadow-lg shadow-orange-500/20 text-sm transition-all flex items-center gap-2"
             >
               {isProcessing ? (
                 <>
                   <span className="w-4 h-4 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
-                  Securing Booking & Generating PNR...
+                  Validating & Locking Seats...
                 </>
               ) : (
                 <>
-                  Pay ₹{totalAmountToPay} & Confirm Ticket
+                  Pay ₹{fare.totalAmountPaid} & Confirm Ticket
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </button>
           </div>
-
         </form>
-
       </div>
     </div>
   );

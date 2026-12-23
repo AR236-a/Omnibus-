@@ -1,0 +1,576 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated passenger or administrator profile with seat preferences and RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 180
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female", "other"]
+        },
+        "age": {
+          "type": "number"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "admin"]
+        },
+        "favouriteSeatType": {
+          "type": "string",
+          "enum": [
+            "LOWER_WINDOW_SLEEPER",
+            "UPPER_SINGLE_SLEEPER",
+            "FRONT_RECLINER_WINDOW",
+            "LOWER_AISLE",
+            "ANY"
+          ]
+        },
+        "favouriteCoachClass": {
+          "type": "string",
+          "enum": [
+            "AC_SLEEPER_2_1",
+            "AC_SEATER_2_2",
+            "VOLVO_MULTI_AXLE_SLEEPER",
+            "EV_LUXURY_COACH",
+            "NON_AC_SEATER",
+            "RTC_EXPRESS",
+            "ANY"
+          ]
+        },
+        "homeState": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "homeBusStand": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "email", "role", "favouriteSeatType", "favouriteCoachClass", "createdAt", "updatedAt"]
+    },
+    "BusRoute": {
+      "title": "BusRoute",
+      "description": "Intercity bus schedule, dynamic pricing settings, boarding/dropping coordinates, and live fleet telemetry.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "busNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "operatorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "operatorType": {
+          "type": "string",
+          "enum": ["RTC", "PRIVATE", "EV_FLEET"]
+        },
+        "operatorRating": {
+          "type": "number"
+        },
+        "coachName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "coachClass": {
+          "type": "string",
+          "enum": [
+            "AC_SLEEPER_2_1",
+            "AC_SEATER_2_2",
+            "VOLVO_MULTI_AXLE_SLEEPER",
+            "EV_LUXURY_COACH",
+            "NON_AC_SEATER",
+            "RTC_EXPRESS"
+          ]
+        },
+        "sourceCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "sourceState": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sourceStand": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "sourceLat": {
+          "type": "number"
+        },
+        "sourceLng": {
+          "type": "number"
+        },
+        "destCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "destState": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "destStand": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "destLat": {
+          "type": "number"
+        },
+        "destLng": {
+          "type": "number"
+        },
+        "departureTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "arrivalTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "distanceKm": {
+          "type": "number"
+        },
+        "baseFare": {
+          "type": "number"
+        },
+        "surgeMultiplier": {
+          "type": "number"
+        },
+        "currentFare": {
+          "type": "number"
+        },
+        "surgeReason": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "totalSeatsCount": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "amenities": {
+          "type": "array"
+        },
+        "liveLat": {
+          "type": "number"
+        },
+        "liveLng": {
+          "type": "number"
+        },
+        "liveSpeedKmph": {
+          "type": "number"
+        },
+        "delayMinutes": {
+          "type": "number"
+        },
+        "liveStatus": {
+          "type": "string",
+          "enum": ["On Time", "Delayed", "Departed", "Arrived", "Boarding"]
+        },
+        "nextStop": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "nextStopEta": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "driverName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "driverPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "busNumber",
+        "operatorName",
+        "operatorType",
+        "coachClass",
+        "sourceCity",
+        "destCity",
+        "departureTime",
+        "arrivalTime",
+        "baseFare",
+        "surgeMultiplier",
+        "currentFare",
+        "totalSeatsCount",
+        "active",
+        "liveStatus",
+        "delayMinutes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookedSeat": {
+      "title": "BookedSeat",
+      "description": "Atomic per-seat reservation record under a route schedule to prevent double booking.",
+      "type": "object",
+      "properties": {
+        "seatKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "travelDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 12
+        },
+        "pnr": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female", "other"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seatKey", "seatId", "travelDate", "pnr", "userId", "gender", "createdAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Confirmed or cancelled passenger ticket with manifest, validated pricing breakdown, and boarding coordinates.",
+      "type": "object",
+      "properties": {
+        "pnr": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "busId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "busNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "operatorName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "coachName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "coachClass": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sourceCity": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sourceStand": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "sourceState": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "destCity": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "destStand": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "destState": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "departureDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 12
+        },
+        "departureTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "arrivalTime": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "duration": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "passengers": {
+          "type": "array"
+        },
+        "seatIds": {
+          "type": "array"
+        },
+        "boardingPoint": {
+          "type": "object"
+        },
+        "droppingPoint": {
+          "type": "object"
+        },
+        "contactEmail": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "contactPhone": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "promoCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "baseFare": {
+          "type": "number"
+        },
+        "taxAmount": {
+          "type": "number"
+        },
+        "discountAmount": {
+          "type": "number"
+        },
+        "insuranceAmount": {
+          "type": "number"
+        },
+        "totalAmountPaid": {
+          "type": "number"
+        },
+        "refundAmount": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "paymentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["CONFIRMED", "IN_TRANSIT", "COMPLETED", "CANCELLED"]
+        },
+        "qrCodeData": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "platformNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "pnr",
+        "userId",
+        "busId",
+        "busNumber",
+        "operatorName",
+        "sourceCity",
+        "destCity",
+        "departureDate",
+        "passengers",
+        "seatIds",
+        "boardingPoint",
+        "droppingPoint",
+        "contactEmail",
+        "contactPhone",
+        "baseFare",
+        "taxAmount",
+        "discountAmount",
+        "insuranceAmount",
+        "totalAmountPaid",
+        "refundAmount",
+        "paymentMethod",
+        "paymentId",
+        "status",
+        "qrCodeData",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Alert": {
+      "title": "Alert",
+      "description": "Fleet delay notices published by admins and emergency SOS alerts raised by passengers.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["DELAY", "SOS"]
+        },
+        "routeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "busNumber": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "pnr": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "message": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 400
+        },
+        "delayMinutes": {
+          "type": "number"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["INFO", "WARNING", "CRITICAL"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "RESOLVED"]
+        },
+        "userId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "type", "busNumber", "message", "severity", "status", "userId", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profiles, seat preferences, and RBAC roles."
+    },
+    "/routes/{routeId}": {
+      "schema": { "$ref": "#/entities/BusRoute" },
+      "description": "Active Pan-India bus schedules, dynamic fare multipliers, and live GPS telemetry."
+    },
+    "/routes/{routeId}/bookedSeats/{seatKey}": {
+      "schema": { "$ref": "#/entities/BookedSeat" },
+      "description": "Per-date seat reservations stored under each route to enforce atomic booking integrity."
+    },
+    "/bookings/{pnr}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Passenger tickets, manifests, payment summaries, and cancellation refund state."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/Alert" },
+      "description": "Operational delay notices and passenger emergency SOS alerts."
+    }
+  }
+}

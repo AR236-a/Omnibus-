@@ -1,5 +1,7 @@
 import { BusRouteSchedule, CoachClass, Seat, BoardingPoint, DroppingPoint, RestStop } from '../types';
 import { OPERATOR_BRANDS, INDIA_STATES_AND_UTS } from '../data/indiaBusDirectory';
+import { cleanCityName, findCityEntry, getCityCoords, haversineKm, interpolateLatLng } from '../data/cityCoordinates';
+import { sanitizeId } from './validation';
 
 export function generateSeatsForCoach(coachClass: CoachClass, basePrice: number): Seat[] {
   const seats: Seat[] = [];
@@ -161,33 +163,51 @@ export function calculateDynamicFare(basePrice: number, bookedRatio: number, isW
 }
 
 export function generateSchedules(
-  sourceCity: string,
-  destCity: string,
+  sourceCityRaw: string,
+  destCityRaw: string,
   travelDate: string
 ): BusRouteSchedule[] {
-  // Find state and stands if available
-  let sourceState = 'Delhi (NCT)';
-  let sourceStand = 'Maharana Pratap ISBT Kashmere Gate';
-  let destState = 'Karnataka';
-  let destStand = 'Kempegowda Bus Station (Majestic)';
+  const sourceCity = cleanCityName(sourceCityRaw) || 'Ranchi';
+  const destCity = cleanCityName(destCityRaw) || 'Jamshedpur';
+
+  const srcEntry = findCityEntry(sourceCity);
+  const dstEntry = findCityEntry(destCity);
+
+  let sourceState = srcEntry?.state || 'India';
+  let sourceStand = `${sourceCity} Central Bus Stand`;
+  let destState = dstEntry?.state || 'India';
+  let destStand = `${destCity} Central Bus Stand`;
+  let sourceEnquiry = '1800-180-2025';
+
+  const srcLow = sourceCity.toLowerCase();
+  const dstLow = destCity.toLowerCase();
+  let foundSrc = false;
+  let foundDst = false;
 
   for (const st of INDIA_STATES_AND_UTS) {
     for (const b of st.majorBusStands) {
-      if (b.city.toLowerCase() === sourceCity.toLowerCase()) {
+      const bCity = b.city.toLowerCase();
+      if (!foundSrc && (bCity === srcLow || b.name.toLowerCase().includes(srcLow))) {
         sourceState = st.state;
         sourceStand = b.name;
+        sourceEnquiry = b.enquiryPhone || sourceEnquiry;
+        foundSrc = true;
       }
-      if (b.city.toLowerCase() === destCity.toLowerCase()) {
+      if (!foundDst && (bCity === dstLow || b.name.toLowerCase().includes(dstLow))) {
         destState = st.state;
         destStand = b.name;
+        foundDst = true;
       }
     }
   }
 
-  // Approximate distance calculation seed
+  // Real Haversine road distance estimate (1.24x road curvature factor)
+  const srcCoord = getCityCoords(sourceCity);
+  const dstCoord = getCityCoords(destCity);
   const nameHash = (sourceCity + destCity).split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
-  const distanceKm = 250 + (nameHash % 950);
-  const approxHours = Math.round(distanceKm / 55) + 1;
+  const airKm = haversineKm(srcCoord, dstCoord);
+  const distanceKm = airKm > 5 ? Math.max(35, Math.round(airKm * 1.24)) : 120 + (nameHash % 240);
+  const approxHours = Math.max(2, Math.round(distanceKm / 55) + (distanceKm > 180 ? 1 : 0));
 
   const schedules: BusRouteSchedule[] = [];
 
@@ -240,11 +260,13 @@ export function generateSchedules(
     
     // Calculate arrival time
     const [depH, depM] = slot.dep.split(':').map(Number);
-    const arrTotalMinutes = depH * 60 + depM + slot.arrPlus * 60 + ((idx * 15) % 45);
+    const extraMins = (idx * 15) % 45;
+    const durHours = Math.max(1, slot.arrPlus);
+    const arrTotalMinutes = depH * 60 + depM + durHours * 60 + extraMins;
     const arrH = Math.floor(arrTotalMinutes / 60) % 24;
     const arrM = arrTotalMinutes % 60;
     const arrTimeStr = `${String(arrH).padStart(2, '0')}:${String(arrM).padStart(2, '0')}`;
-    const durationStr = `${slot.arrPlus}h ${((idx * 15) % 45)}m`;
+    const durationStr = `${durHours}h ${extraMins}m`;
 
     const seats = generateSeatsForCoach(coach.class, coach.base);
     const bookedCount = seats.filter(s => s.isBooked).length;
@@ -267,7 +289,7 @@ export function generateSchedules(
         landmark: 'Main Concourse Platform',
         time: slot.dep,
         address: `${sourceStand}, ${sourceCity}`,
-        contactNumber: '011-23860290',
+        contactNumber: sourceEnquiry,
       },
       {
         id: `bp-2-${idx}`,
@@ -319,10 +341,16 @@ export function generateSchedules(
       },
     ];
 
-    const busNumber = `${sourceState.slice(0, 2).toUpperCase()}-${Math.floor(10 + Math.random() * 89)}-${String.fromCharCode(65 + (idx % 26))}${String.fromCharCode(66 + (idx % 26))}-${Math.floor(1000 + Math.random() * 8999)}`;
+    const statePrefix =
+      INDIA_STATES_AND_UTS.find((s) => s.state === sourceState)?.code?.slice(0, 2).toUpperCase() ||
+      sourceState.slice(0, 2).toUpperCase();
+    const busNumber = `${statePrefix}-${Math.floor(10 + Math.random() * 89)}-${String.fromCharCode(65 + (idx % 26))}${String.fromCharCode(66 + (idx % 26))}-${Math.floor(1000 + Math.random() * 8999)}`;
+    const liveProgress = Math.min(0.82, Math.max(0.18, 0.28 + idx * 0.08));
+    const livePos = interpolateLatLng(srcCoord, dstCoord, liveProgress);
+    const routeKey = sanitizeId(`bus-sch-${idx}-${sourceCity.toLowerCase()}-${destCity.toLowerCase()}`);
 
     schedules.push({
-      id: `bus-sch-${idx}-${sourceCity.toLowerCase()}-${destCity.toLowerCase()}`,
+      id: routeKey,
       busNumber,
       operator: {
         id: `op-${operator.name.replace(/\s+/g, '-').toLowerCase()}`,
@@ -358,15 +386,15 @@ export function generateSchedules(
       restStops,
       seats,
       liveStatus: {
-        currentLocation: `NH Highway, ${(distanceKm * 0.42).toFixed(0)} km from ${sourceCity}`,
-        latitude: 28.6139 + (idx * 0.05),
-        longitude: 77.2090 + (idx * 0.05),
-        speedKmph: 74,
+        currentLocation: `NH Corridor, ${(distanceKm * liveProgress).toFixed(0)} km from ${sourceCity}`,
+        latitude: livePos.lat,
+        longitude: livePos.lng,
+        speedKmph: 68 + (idx % 4) * 4,
         delayMinutes: idx % 3 === 0 ? 0 : (idx * 4),
         status: idx % 3 === 0 ? 'On Time' : 'Delayed',
         lastUpdated: '2 mins ago (GPS Live)',
-        nextStop: `${sourceCity} Interstate Expressway Toll`,
-        nextStopEta: '18 mins',
+        nextStop: `${destCity} Highway Approach Plaza`,
+        nextStopEta: `${Math.max(12, Math.round(distanceKm * (1 - liveProgress) * 0.4))} mins`,
         driverName: ['Rajesh Kumar', 'Suresh Sharma', 'Vikram Singh', 'Manoj Gowda', 'Anand Patel'][idx % 5],
         driverPhone: '+91 98765 43210',
       },

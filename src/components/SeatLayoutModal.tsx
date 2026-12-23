@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { BusRouteSchedule, Seat, BoardingPoint, DroppingPoint, UserProfile } from '../types';
-import { X, Heart, Star, User, ShieldCheck, Zap, Info, ArrowRight, CheckCircle2, MapPin, Clock } from 'lucide-react';
+import { X, Star, Zap, ArrowRight, MapPin, Clock } from 'lucide-react';
+import { useToast } from './ToastProvider';
+import { BoardingPointMapPicker } from './maps/BoardingPointMapPicker';
+import { getCityCoords } from '../data/cityCoordinates';
 
 interface SeatLayoutModalProps {
   bus: BusRouteSchedule;
@@ -20,6 +23,7 @@ export const SeatLayoutModal: React.FC<SeatLayoutModalProps> = ({
   onClose,
   onProceedToCheckout,
 }) => {
+  const { showToast } = useToast();
   const [selectedSeatIds, setSelectedSeatIds] = useState<string[]>([]);
   const [activeDeck, setActiveDeck] = useState<'lower' | 'upper'>('lower');
   const [selectedBoardingPoint, setSelectedBoardingPoint] = useState<BoardingPoint>(bus.boardingPoints[0]);
@@ -53,7 +57,7 @@ export const SeatLayoutModal: React.FC<SeatLayoutModalProps> = ({
       setSelectedSeatIds(selectedSeatIds.filter((id) => id !== seat.id));
     } else {
       if (selectedSeatIds.length >= 6) {
-        alert('You can select a maximum of 6 seats per booking.');
+        showToast('You can select a maximum of 6 seats per booking.', 'info');
         return;
       }
       setSelectedSeatIds([...selectedSeatIds, seat.id]);
@@ -68,9 +72,10 @@ export const SeatLayoutModal: React.FC<SeatLayoutModalProps> = ({
         if (availableFav.deck !== activeDeck) {
           setActiveDeck(availableFav.deck);
         }
+        showToast(`Selected your favourite seat: ${availableFav.number}`, 'success');
       }
     } else {
-      alert('Sorry, all seats matching your exact favourite preference are already booked on this bus.');
+      showToast('All seats matching your favourite preference are currently booked.', 'info');
     }
   };
 
@@ -435,15 +440,39 @@ export const SeatLayoutModal: React.FC<SeatLayoutModalProps> = ({
                         <span className="font-bold text-xs text-white">
                           {bp.name}
                         </span>
-                        <span className="font-mono text-xs font-bold text-amber-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
+                        <span className="font-mono tabular-nums text-xs font-bold text-amber-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
                           {bp.time}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-400 mt-1">
-                        📍 {bp.landmark} • {bp.address}
+                        {bp.landmark} · {bp.address}
                       </div>
                     </button>
                   ))}
+                </div>
+
+                <div className="pt-2 space-y-2">
+                  <div className="text-xs font-semibold text-slate-300">
+                    Or pick a custom boarding point on Google Maps
+                  </div>
+                  <BoardingPointMapPicker
+                    city={bus.sourceCity}
+                    selectedLat={selectedBoardingPoint.lat ?? getCityCoords(bus.sourceCity).lat}
+                    selectedLng={selectedBoardingPoint.lng ?? getCityCoords(bus.sourceCity).lng}
+                    selectedLabel={selectedBoardingPoint.name}
+                    onPickPlace={(place) => {
+                      setSelectedBoardingPoint({
+                        id: `bp-custom-${place.placeId.slice(0, 12) || Date.now()}`,
+                        name: place.name,
+                        landmark: 'Custom Google Maps Pickup',
+                        time: bus.departureTime,
+                        address: place.address,
+                        lat: place.lat,
+                        lng: place.lng,
+                      });
+                      showToast(`Custom pickup pinned: ${place.name}`, 'success');
+                    }}
+                  />
                 </div>
               </div>
 
