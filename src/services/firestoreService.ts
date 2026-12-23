@@ -516,73 +516,104 @@ const INITIAL_SEED_ROUTES: Array<
 
 export const STARTER_ROUTE_COUNT = INITIAL_SEED_ROUTES.length;
 
-export async function ensureUserProfile(fbUser: FirebaseUser): Promise<UserProfile> {
-  const path = `users/${fbUser.uid}`;
-  const ref = doc(db, 'users', fbUser.uid);
+const inFlightUserProfiles = new Map<string, Promise<UserProfile>>();
 
-  try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data();
+function mapUserDocToProfile(data: Record<string, unknown>, fbUser: FirebaseUser): UserProfile {
+  return {
+    id: String(data.uid || fbUser.uid),
+    name: String(data.name || fbUser.displayName || 'Passenger'),
+    email: String(data.email || fbUser.email || ''),
+    phone: String(data.phone || ''),
+    gender: (data.gender as UserProfile['gender']) || 'other',
+    age: typeof data.age === 'number' ? data.age : undefined,
+    role: (data.role as UserRole) || 'user',
+    favouriteSeatType:
+      (data.favouriteSeatType as UserProfile['favouriteSeatType']) || 'LOWER_WINDOW_SLEEPER',
+    favouriteCoachClass:
+      (data.favouriteCoachClass as UserProfile['favouriteCoachClass']) ||
+      'VOLVO_MULTI_AXLE_SLEEPER',
+    homeState: String(data.homeState || 'Delhi (NCT)'),
+    homeBusStand: String(data.homeBusStand || 'Maharana Pratap ISBT Kashmere Gate'),
+    isLoggedIn: true,
+    isGuest: false,
+    avatarUrl: String(data.avatarUrl || fbUser.photoURL || ''),
+    avatarSeed: String(data.name || 'Passenger'),
+  };
+}
+
+export async function ensureUserProfile(fbUser: FirebaseUser): Promise<UserProfile> {
+  const existingPromise = inFlightUserProfiles.get(fbUser.uid);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const task = (async (): Promise<UserProfile> => {
+    const path = `users/${fbUser.uid}`;
+    const ref = doc(db, 'users', fbUser.uid);
+
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        return mapUserDocToProfile(snap.data(), fbUser);
+      }
+
+      const isBootstrappedAdmin =
+        Boolean(fbUser.emailVerified) &&
+        fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
+
+      const newProfilePayload = {
+        uid: fbUser.uid,
+        name: (fbUser.displayName || fbUser.email?.split('@')[0] || 'Passenger').slice(0, 120),
+        email: fbUser.email || '',
+        phone: fbUser.phoneNumber || '',
+        gender: 'other' as const,
+        role: isBootstrappedAdmin ? ('admin' as const) : ('user' as const),
+        favouriteSeatType: 'LOWER_WINDOW_SLEEPER' as const,
+        favouriteCoachClass: 'VOLVO_MULTI_AXLE_SLEEPER' as const,
+        homeState: 'Delhi (NCT)',
+        homeBusStand: 'Maharana Pratap ISBT Kashmere Gate',
+        avatarUrl: (fbUser.photoURL || '').slice(0, 500),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        await setDoc(ref, newProfilePayload);
+      } catch (writeErr) {
+        // Another tab/listener may have created the doc right between getDoc and setDoc.
+        const retrySnap = await getDoc(ref).catch(() => null);
+        if (retrySnap?.exists()) {
+          return mapUserDocToProfile(retrySnap.data(), fbUser);
+        }
+        throw writeErr;
+      }
+
       return {
-        id: data.uid,
-        name: data.name || fbUser.displayName || 'Passenger',
-        email: data.email || fbUser.email || '',
-        phone: data.phone || '',
-        gender: data.gender || 'other',
-        age: data.age,
-        role: (data.role as UserRole) || 'user',
-        favouriteSeatType: data.favouriteSeatType || 'LOWER_WINDOW_SLEEPER',
-        favouriteCoachClass: data.favouriteCoachClass || 'VOLVO_MULTI_AXLE_SLEEPER',
-        homeState: data.homeState || 'Delhi (NCT)',
-        homeBusStand: data.homeBusStand || 'Maharana Pratap ISBT Kashmere Gate',
+        id: newProfilePayload.uid,
+        name: newProfilePayload.name,
+        email: newProfilePayload.email,
+        phone: newProfilePayload.phone,
+        gender: newProfilePayload.gender,
+        role: newProfilePayload.role,
+        favouriteSeatType: newProfilePayload.favouriteSeatType,
+        favouriteCoachClass: newProfilePayload.favouriteCoachClass,
+        homeState: newProfilePayload.homeState,
+        homeBusStand: newProfilePayload.homeBusStand,
         isLoggedIn: true,
         isGuest: false,
-        avatarUrl: data.avatarUrl || fbUser.photoURL || '',
-        avatarSeed: data.name || 'Passenger',
+        avatarUrl: newProfilePayload.avatarUrl,
+        avatarSeed: newProfilePayload.name,
       };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
     }
+  })();
 
-    const isBootstrappedAdmin =
-      Boolean(fbUser.emailVerified) &&
-      fbUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-
-    const newProfilePayload = {
-      uid: fbUser.uid,
-      name: (fbUser.displayName || fbUser.email?.split('@')[0] || 'Passenger').slice(0, 120),
-      email: fbUser.email || '',
-      phone: fbUser.phoneNumber || '',
-      gender: 'other' as const,
-      role: isBootstrappedAdmin ? ('admin' as const) : ('user' as const),
-      favouriteSeatType: 'LOWER_WINDOW_SLEEPER' as const,
-      favouriteCoachClass: 'VOLVO_MULTI_AXLE_SLEEPER' as const,
-      homeState: 'Delhi (NCT)',
-      homeBusStand: 'Maharana Pratap ISBT Kashmere Gate',
-      avatarUrl: (fbUser.photoURL || '').slice(0, 500),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
-    await setDoc(ref, newProfilePayload);
-
-    return {
-      id: newProfilePayload.uid,
-      name: newProfilePayload.name,
-      email: newProfilePayload.email,
-      phone: newProfilePayload.phone,
-      gender: newProfilePayload.gender,
-      role: newProfilePayload.role,
-      favouriteSeatType: newProfilePayload.favouriteSeatType,
-      favouriteCoachClass: newProfilePayload.favouriteCoachClass,
-      homeState: newProfilePayload.homeState,
-      homeBusStand: newProfilePayload.homeBusStand,
-      isLoggedIn: true,
-      isGuest: false,
-      avatarUrl: newProfilePayload.avatarUrl,
-      avatarSeed: newProfilePayload.name,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+  inFlightUserProfiles.set(fbUser.uid, task);
+  try {
+    return await task;
+  } finally {
+    inFlightUserProfiles.delete(fbUser.uid);
   }
 }
 

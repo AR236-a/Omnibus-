@@ -279,21 +279,33 @@ export default function App() {
           const profile = await ensureUserProfile(fbUser);
           setUser(profile);
           saveUserProfile(profile);
-          const remoteBookings = await listUserBookings(fbUser.uid);
-          setBookings(remoteBookings);
-          saveBookings(remoteBookings);
+          try {
+            const remoteBookings = await listUserBookings(fbUser.uid);
+            setBookings(remoteBookings);
+            saveBookings(remoteBookings);
+          } catch (bookingErr) {
+            console.warn('Could not refresh bookings right now:', bookingErr);
+          }
         } catch (err) {
-          console.error('Failed to sync authenticated profile/bookings:', err);
-          setUser({
+          console.error('Failed to sync authenticated profile:', err);
+          const fallbackProfile: UserProfile = {
             ...DEFAULT_USER,
             id: fbUser.uid,
-            name: fbUser.displayName || 'Passenger',
+            name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Passenger',
             email: fbUser.email || '',
+            phone: fbUser.phoneNumber || '',
             avatarUrl: fbUser.photoURL || '',
+            avatarSeed: fbUser.displayName || 'Passenger',
             isLoggedIn: true,
             isGuest: false,
             role: 'user',
-          });
+          };
+          setUser(fallbackProfile);
+          saveUserProfile(fallbackProfile);
+          showToast(
+            'Signed in with Google, but cloud profile sync is temporarily unavailable.',
+            'info'
+          );
         }
       } else {
         const stored = getUserProfile();
@@ -307,7 +319,7 @@ export default function App() {
       setAuthReady(true);
     });
     return () => unsub();
-  }, []);
+  }, [showToast]);
 
   // Subscribe to Firestore routes (public read)
   useEffect(() => {

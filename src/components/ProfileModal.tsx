@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
 import { UserProfile, CoachClass } from '../types';
 import { INDIA_STATES_AND_UTS } from '../data/indiaBusDirectory';
-import { auth, googleProvider } from '../firebase';
+import { auth, AuthErrorDetails, getAuthErrorDetails, signInWithGoogle } from '../firebase';
 import { updateUserProfileInFirestore } from '../services/firestoreService';
 import { useToast } from './ToastProvider';
+import { AuthErrorNotice } from './AuthErrorNotice';
 import { User, Heart, CheckCircle2, X, LogOut, Save, LogIn } from 'lucide-react';
 
 interface ProfileModalProps {
@@ -32,17 +32,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [homeStand, setHomeStand] = useState(user.homeBusStand);
   const [isSaving, setIsSaving] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
 
   const isAuthenticated = Boolean(auth.currentUser) && !user.isGuest;
 
   const handleGoogleSignIn = async () => {
+    if (isSigningIn) return;
+    setAuthError(null);
     setIsSigningIn(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithGoogle();
       showToast('Signed in with Google successfully.', 'success');
       onClose();
-    } catch {
-      showToast('Google Sign-In was cancelled. Please try again.', 'error');
+    } catch (err) {
+      const details = getAuthErrorDetails(err);
+      setAuthError(details);
+      showToast(details.title, 'error');
     } finally {
       setIsSigningIn(false);
     }
@@ -121,22 +126,25 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         {/* Body Form */}
         <form onSubmit={handleSave} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4">
           {!isAuthenticated && (
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs">
-                <div className="font-bold text-amber-300">Browsing as Guest</div>
-                <p className="text-slate-300 mt-0.5">
-                  Sign in with Google to save bookings, sync preferences across devices, and access PNR lookup.
-                </p>
+            <div className="space-y-3">
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs">
+                  <div className="font-bold text-amber-300">Browsing as Guest</div>
+                  <p className="text-slate-300 mt-0.5">
+                    Sign in with Google to save bookings, sync preferences across devices, and access PNR lookup.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleGoogleSignIn}
+                  disabled={isSigningIn}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2 shrink-0"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  {isSigningIn ? 'Signing in...' : 'Sign in with Google'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleGoogleSignIn}
-                disabled={isSigningIn}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2 shrink-0"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                {isSigningIn ? 'Signing in...' : 'Sign in with Google'}
-              </button>
+              {authError && <AuthErrorNotice error={authError} />}
             </div>
           )}
 

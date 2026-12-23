@@ -48,10 +48,11 @@ async function startServer() {
 
   app.use(express.json({ limit: '512kb' }));
 
-  // Basic security headers for API responses
+  // Basic security headers for API responses & OAuth popup compatibility
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     next();
   });
 

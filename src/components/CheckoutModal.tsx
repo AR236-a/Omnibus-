@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { signInWithPopup } from 'firebase/auth';
 import {
   BusRouteSchedule,
   Seat,
@@ -10,9 +9,10 @@ import {
   UserProfile,
 } from '../types';
 import { generatePNR } from '../utils/storage';
-import { auth, googleProvider } from '../firebase';
+import { auth, AuthErrorDetails, getAuthErrorDetails, signInWithGoogle } from '../firebase';
 import { createBookingWithSeats } from '../services/firestoreService';
 import { useToast } from './ToastProvider';
+import { AuthErrorNotice } from './AuthErrorNotice';
 import {
   ShieldCheck,
   Lock,
@@ -100,6 +100,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [cardCvv, setCardCvv] = useState('412');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
   const [formErrors, setFormErrors] = useState<string[]>([]);
 
   const [secondsRemaining, setSecondsRemaining] = useState(599);
@@ -172,23 +173,20 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   };
 
   const handleInlineGoogleSignIn = async () => {
+    if (isSigningIn) return;
+    setAuthError(null);
     setIsSigningIn(true);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithGoogle();
       if (cred.user.email) setEmail(cred.user.email);
       if (cred.user.displayName && !passengers[0]?.name) {
         handlePassengerChange(0, 'name', cred.user.displayName);
       }
       showToast('Signed in with Google. You can now confirm your booking.', 'success');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('unauthorized-domain')) {
-        showToast('Sign-in domain is not authorized in Firebase Console.', 'error');
-      } else if (msg.includes('popup-blocked')) {
-        showToast('Browser blocked the sign-in popup. Please allow popups and try again.', 'error');
-      } else {
-        showToast('Google Sign-In was cancelled or failed. Please try again.', 'error');
-      }
+      const details = getAuthErrorDetails(err);
+      setAuthError(details);
+      showToast(details.title, 'error');
     } finally {
       setIsSigningIn(false);
     }
@@ -367,22 +365,25 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         <form onSubmit={handlePayAndConfirm} className="overflow-y-auto flex-1 p-4 sm:p-6 space-y-6">
           {/* Guest Sign-In Notice */}
           {(!auth.currentUser || user.isGuest) && (
-            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs text-amber-100">
-                <div className="font-bold text-amber-300">Sign in required to lock seats</div>
-                <p className="text-slate-300 mt-0.5">
-                  Sign in with Google so your PNR, seat reservation, and offline pass sync securely to your account.
-                </p>
+            <div className="space-y-3">
+              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-amber-100">
+                  <div className="font-bold text-amber-300">Sign in required to lock seats</div>
+                  <p className="text-slate-300 mt-0.5">
+                    Sign in with Google so your PNR, seat reservation, and offline pass sync securely to your account.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleInlineGoogleSignIn}
+                  disabled={isSigningIn}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2 shrink-0 transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  {isSigningIn ? 'Signing in...' : 'Continue with Google'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleInlineGoogleSignIn}
-                disabled={isSigningIn}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-lg flex items-center gap-2 shrink-0 transition-colors"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                {isSigningIn ? 'Signing in...' : 'Continue with Google'}
-              </button>
+              {authError && <AuthErrorNotice error={authError} />}
             </div>
           )}
 

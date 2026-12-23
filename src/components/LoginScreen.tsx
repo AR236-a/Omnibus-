@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
-import { Bus, ArrowRight, ShieldCheck, Loader2, AlertCircle } from 'lucide-react';
-import { auth, googleProvider } from '../firebase';
+import { Bus, ArrowRight, ShieldCheck, Loader2 } from 'lucide-react';
+import { AuthErrorDetails, getAuthErrorDetails, signInWithGoogle } from '../firebase';
 import { ensureUserProfile } from '../services/firestoreService';
+import { DEFAULT_USER } from '../utils/storage';
 import { UserProfile } from '../types';
+import { AuthErrorNotice } from './AuthErrorNotice';
 
 interface LoginScreenProps {
   onLoginSuccess: (profile: UserProfile) => void;
@@ -15,28 +16,34 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onContinueAsGuest,
 }) => {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<AuthErrorDetails | null>(null);
 
   const handleGoogleSignIn = async () => {
-    setError(null);
+    if (loading) return;
+    setAuthError(null);
     setLoading(true);
     try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      const profile = await ensureUserProfile(cred.user);
-      onLoginSuccess(profile);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        setError('Sign-in popup was closed before completing.');
-      } else if (msg.includes('popup-blocked')) {
-        setError('Browser blocked the sign-in popup. Please allow popups and try again.');
-      } else if (msg.includes('unauthorized-domain')) {
-        setError('This preview domain is not yet authorized in Firebase Authentication settings.');
-      } else if (msg.includes('network-request-failed')) {
-        setError('Network error during Google Sign-In. Check your connection and try again.');
-      } else {
-        setError('Unable to sign in with Google right now. Please try again.');
+      const cred = await signInWithGoogle();
+      try {
+        const profile = await ensureUserProfile(cred.user);
+        onLoginSuccess(profile);
+      } catch {
+        // Auth succeeded; keep the user signed in with their Google identity even if Firestore sync is temporarily unavailable.
+        onLoginSuccess({
+          ...DEFAULT_USER,
+          id: cred.user.uid,
+          name: cred.user.displayName || cred.user.email?.split('@')[0] || 'Passenger',
+          email: cred.user.email || '',
+          phone: cred.user.phoneNumber || '',
+          avatarUrl: cred.user.photoURL || '',
+          avatarSeed: cred.user.displayName || 'Passenger',
+          isLoggedIn: true,
+          isGuest: false,
+          role: 'user',
+        });
       }
+    } catch (err) {
+      setAuthError(getAuthErrorDetails(err));
     } finally {
       setLoading(false);
     }
@@ -63,12 +70,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           Sign in with your Google account to save favourite sleeper seats, sync boarding passes across devices, and track buses live on Google Maps.
         </p>
 
-        {error && (
-          <div className="flex items-start gap-2 text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg p-3">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        {authError && <AuthErrorNotice error={authError} />}
 
         <div className="space-y-3">
           <button
